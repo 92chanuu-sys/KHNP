@@ -515,7 +515,7 @@
           </div>
           <div id="cloudDiagBox" class="hidden mt-2 p-2 rounded-lg bg-slate-950/90 border border-slate-700/70 text-[10px] font-mono text-slate-300 break-all leading-relaxed"></div>
           <p class="text-[10px] text-slate-400 mt-1.5 leading-relaxed">
-            <span class="text-cyan-300 font-semibold">getpantry.cloud</span>에서 발급받은 UUID(또는 전체 주소)를 붙여넣고 저장하세요. (공유 코드 복사 시 동료에게 자동 포함)
+            팀 공용 클라우드 ID가 기본 연동되어 앱 실행·복귀 시 자동 동기화됩니다. (이름을 저장해야 내 일정이 동료에게 공유됩니다)
           </p>
         </div>
 
@@ -887,16 +887,18 @@
     }
 
     /* ==========================================================================
-       개인별 1인 관리자 & 동료 근무표 조회 엔진 (Cloud & Local Sync - Rate Limit & Deep Merge Fix)
+       개인별 1인 관리자 & 동료 근무표 조회 엔진 (GET->Merge->POST & 자동 동기화)
        ========================================================================== */
     const STORAGE_KEY_MY_PROFILE = 'khnp_my_profile';
     const STORAGE_KEY_COLLEAGUES = 'khnp_colleagues_list';
     const STORAGE_KEY_PANTRY_ID = 'khnp_cloud_pantry_id';
+    const STORAGE_KEY_PENDING_SYNC = 'khnp_pending_cloud_sync';
+    const DEFAULT_PANTRY_ID = 'f8531fc2-ddd4-4a32-96c1-aa37667d66bc';
     const UUID_EXTRACT_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-    let cloudPantryId = '';
-    let cloudBasketExists = false;
+    let cloudPantryId = DEFAULT_PANTRY_ID;
     let lastCloudRequestAt = 0;
+    let lastAutoFetchAt = 0;
     let cloudRequestInFlight = false;
     let cloudSyncDebounceTimer = null;
 
@@ -928,6 +930,27 @@
       const uuid = extractPantryUuid(cloudPantryId);
       if (!uuid) return null;
       return `https://getpantry.cloud/apiv1/pantry/${uuid}/basket/profiles`;
+    }
+
+    // 이름이 미설정된 기본 플레이스홀더인지 판별 (동료 목록 유령 중복 방지)
+    function isPlaceholderProfile(prof) {
+      if (!prof || typeof prof !== 'object') return true;
+      const nm = (prof.name || '').trim();
+      const ov = parseCloudOverrides(prof);
+      return (!nm || nm === '내 근무표') && Object.keys(ov).length === 0;
+    }
+
+    function hasConfiguredMyProfileName() {
+      const nm = (myProfile.name || '').trim();
+      return !!nm && nm !== '내 근무표';
+    }
+
+    function setPendingCloudSync(flag) {
+      safeStorage.setItem(STORAGE_KEY_PENDING_SYNC, flag ? '1' : '0');
+    }
+
+    function hasPendingCloudSync() {
+      return safeStorage.getItem(STORAGE_KEY_PENDING_SYNC) === '1';
     }
 
     function setCloudDiag(message, level = 'info') {
@@ -962,7 +985,7 @@
         return;
       }
       if (isValidPantryId(cloudPantryId)) {
-        badge.innerText = navigator.onLine ? '연결 가능' : '오프라인';
+        badge.innerText = navigator.onLine ? '자동 동기화' : '오프라인';
         badge.className = navigator.onLine
           ? 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50'
           : 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-slate-800 text-slate-300 border border-slate-600';
@@ -1021,7 +1044,7 @@
       return new Promise(resolve => setTimeout(resolve, ms));
     }
 
-    // GetPantry 요청 간격 제어(1.3초 쿨다운) + 429 자동 1회 재시도 + 상세 응답 파싱
+    // GetPantry 요청 간격 제어(1.3초 쿨다운) + 429 자동 재시도 + GET/POST만 사용 (PUT CORS 차단 회피)
     async function pantryRequest(url, options = {}) {
       const MIN_GAP_MS = 1300;
       const elapsed = Date.now() - lastCloudRequestAt;
@@ -1053,7 +1076,6 @@
       };
 
       let result = await attemptOnce();
-      // 429 Too Many Requests 발생 시 2.2초 대기 후 1회 자동 재시도
       if (result.status === 429) {
         await sleepMs(2200);
         result = await attemptOnce();
@@ -1061,7 +1083,6 @@
       return result;
     }
 
-    // 클라우드 에러 원인 판독 (사용자가 스마트폰에서 즉시 원인을 파악할 수 있게 반환)
     function diagnoseCloudError(errOrRes) {
       if (!errOrRes) return { short: '알 수 없는 오류', detail: '응답 없음' };
       if (errOrRes instanceof Error || errOrRes.name) {
@@ -1070,13 +1091,13 @@
         }
         return {
           short: '네트워크/CORS 차단 (외부망 확인)',
-          detail: `${errOrRes.name || 'Error'}: ${errOrRes.message || 'Failed to fetch'} (사내망/광고차단/브라우저 추적방지 또는 Pantry 서버 점검 가능)`
+          detail: `${errOrRes.name || 'Error'}: ${errOrRes.message || 'Failed to fetch'}`
         };
       }
       const st = errOrRes.status;
       const rawTxt = (errOrRes.text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       if (st === 429) {
-        return { short: '요청 과다(HTTP 429) - 3초 후 재시도', detail: `HTTP 429: ${rawTxt || 'Too Many Requests'}` };
+        return { short: '요청 과다(HTTP 429) - 잠시 후 재시도', detail: `HTTP 429: ${rawTxt || 'Too Many Requests'}` };
       }
       if (st === 400 || st === 404) {
         const lower = rawTxt.toLowerCase();
@@ -1088,7 +1109,6 @@
       return { short: `서버 오류(HTTP ${st})`, detail: `HTTP ${st}: ${rawTxt || 'Server Error'}` };
     }
 
-    // 클라우드에서 받은 개별 프로필의 overrides 파싱 (overridesJson 우선 -> 삭제된 대근도 정확 반영)
     function parseCloudOverrides(prof) {
       if (!prof || typeof prof !== 'object') return {};
       if (typeof prof.overridesJson === 'string') {
@@ -1100,10 +1120,8 @@
       return (prof.overrides && typeof prof.overrides === 'object') ? prof.overrides : {};
     }
 
-    function buildCloudPayload(profile) {
-      const payload = {};
-      // overridesJson 문자열로 저장해야 Pantry PUT(Deep Merge) 시 삭제·복원한 날짜도 완전히 반영됨
-      payload[profile.id] = {
+    function serializeProfileForCloud(profile) {
+      return {
         id: profile.id,
         name: profile.name,
         team: profile.team,
@@ -1111,15 +1129,89 @@
         overridesJson: JSON.stringify(profile.overrides || {}),
         updatedAt: profile.updatedAt || Date.now()
       };
-      return payload;
     }
 
-    // 대근 연속 클릭 시 1.5초 디바운스로 1회만 클라우드 업로드 (429 방지)
+    // 로컬 colleagues 목록에서 내 프로필/유령('내 근무표') 항목 제거
+    function sanitizeLocalColleagues() {
+      let removed = false;
+      for (const [id, prof] of Object.entries(colleagues)) {
+        if (id === myProfile.id || isPlaceholderProfile(prof)) {
+          delete colleagues[id];
+          removed = true;
+        }
+      }
+      if (removed) {
+        safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
+        if (activeProfileId !== '__my__' && !colleagues[activeProfileId]) {
+          activeProfileId = '__my__';
+        }
+      }
+    }
+
+    // 클라우드 데이터를 로컬 동료 목록에 반영 (내 ID 및 유령 프로필 자동 제외)
+    function applyCloudDataToLocal(data) {
+      if (!data || typeof data !== 'object') return { colleagueCount: 0, changed: false };
+      let colleagueCount = 0;
+      let changed = false;
+
+      // 내 ID와 동일하거나 유령 항목이 로컬에 남아있다면 정리
+      if (colleagues[myProfile.id]) {
+        delete colleagues[myProfile.id];
+        changed = true;
+      }
+
+      for (const [id, prof] of Object.entries(data)) {
+        if (!prof || typeof prof !== 'object') continue;
+        if (id === myProfile.id) continue;
+        if (isPlaceholderProfile(prof)) {
+          if (colleagues[id]) {
+            delete colleagues[id];
+            changed = true;
+          }
+          continue;
+        }
+        if (!prof.name || !prof.team) continue;
+
+        const prev = colleagues[id];
+        const incomingTs = prof.updatedAt || 0;
+        const prevTs = prev ? (prev.updatedAt || 0) : -1;
+        const parsedOverrides = parseCloudOverrides(prof);
+
+        if (!prev || incomingTs >= prevTs) {
+          colleagues[id] = {
+            id: id,
+            name: prof.name,
+            team: parseInt(prof.team, 10) || 3,
+            pinHash: prof.pinHash || '',
+            overrides: parsedOverrides,
+            updatedAt: incomingTs || Date.now()
+          };
+          changed = true;
+        }
+        colleagueCount++;
+      }
+
+      if (changed) {
+        safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
+        updateProfileDropdown();
+        renderProfileListModal();
+        updateScheduleHeaderUI();
+        renderCalendar();
+      }
+      return { colleagueCount, changed };
+    }
+
+    // 대근 연속 클릭 시 1.5초 디바운스로 1회만 클라우드 업로드
     function scheduleCloudSync(profile) {
-      if (!getCloudUrl() || !navigator.onLine) return;
+      if (profile.id === myProfile.id && !hasConfiguredMyProfileName()) return;
+      if (!getCloudUrl()) return;
+      if (!navigator.onLine) {
+        if (profile.id === myProfile.id) setPendingCloudSync(true);
+        return;
+      }
       if (cloudSyncDebounceTimer) clearTimeout(cloudSyncDebounceTimer);
       cloudSyncDebounceTimer = setTimeout(() => {
-        syncProfileToCloud(profile, false);
+        syncProfileToCloud(profile, false, null);
       }, 1500);
     }
 
@@ -1128,13 +1220,14 @@
       safeStorage.setItem(STORAGE_KEY_MY_PROFILE, JSON.stringify(myProfile));
       safeStorage.setItem(STORAGE_KEY_TEAM, myProfile.team);
       safeStorage.setItem(STORAGE_KEY_OVERRIDES, JSON.stringify(myProfile.overrides || {}));
-      if (shouldSyncCloud) {
+      if (shouldSyncCloud && hasConfiguredMyProfileName()) {
         scheduleCloudSync(myProfile);
       }
     }
 
-    // 개별 프로필 안전 업로드 (바스켓 미생성 시 POST, 존재 시 PUT 병합)
-    async function syncProfileToCloud(profile, showFeedback = false, forceCreatePost = false) {
+    // 안전한 업로드: PUT 대신 GET(최신 클라우드 병합) -> POST(전체 갱신) 사용
+    // (GetPantry 브라우저 CORS에서 PUT preflight가 차단되는 문제를 완전히 해결하고, 유령 '내 근무표'도 함께 정리)
+    async function syncProfileToCloud(profile, showFeedback = false, preloadedCloudData = null) {
       const url = getCloudUrl();
       if (!url) {
         if (showFeedback) {
@@ -1142,32 +1235,74 @@
         }
         return { ok: false, reason: 'ID 미설정' };
       }
-      if (!navigator.onLine) {
+      if (profile.id === myProfile.id && !hasConfiguredMyProfileName()) {
         if (showFeedback) {
-          showToast('📴 오프라인 상태입니다. 기기에 저장되었으며 온라인 시 반영됩니다.');
+          showToast('⚠️ 이름/닉네임을 먼저 입력한 뒤 저장해주세요.');
+        }
+        return { ok: false, reason: '이름 미설정' };
+      }
+      if (!navigator.onLine) {
+        if (profile.id === myProfile.id) setPendingCloudSync(true);
+        if (showFeedback) {
+          showToast('📴 오프라인 상태입니다. 기기에 저장되었으며 온라인 복귀 시 자동 반영됩니다.');
         }
         return { ok: false, reason: '오프라인' };
       }
 
-      const payloadStr = JSON.stringify(buildCloudPayload(profile));
-
       try {
-        let res;
-        if (forceCreatePost) {
-          res = await pantryRequest(url, { method: 'POST', body: payloadStr });
+        let mergedBasket = {};
+
+        if (preloadedCloudData && typeof preloadedCloudData === 'object') {
+          mergedBasket = { ...preloadedCloudData };
         } else {
-          res = await pantryRequest(url, { method: 'PUT', body: payloadStr });
-          // 바스켓이 아직 생성되지 않은 경우에만 POST로 최초 생성
-          const lowerTxt = (res.text || '').toLowerCase();
-          const isMissingBasket = (res.status === 400 || res.status === 404) &&
-            (lowerTxt.includes('basket') || lowerTxt.includes('profiles') || !lowerTxt.includes('pantry'));
-          if (isMissingBasket) {
-            res = await pantryRequest(url, { method: 'POST', body: payloadStr });
+          // 1단계: 최신 클라우드 데이터를 GET으로 먼저 읽어 다른 동료 일정 보존
+          const getRes = await pantryRequest(url, { method: 'GET' });
+          if (getRes.ok) {
+            try {
+              const parsed = JSON.parse(getRes.text || '{}');
+              if (parsed && typeof parsed === 'object') {
+                mergedBasket = parsed;
+              }
+            } catch (e) {}
+          } else {
+            const lowerTxt = (getRes.text || '').toLowerCase();
+            const isMissingBasket = (getRes.status === 400 || getRes.status === 404) &&
+              (lowerTxt.includes('basket') || lowerTxt.includes('profiles'));
+            if (!isMissingBasket) {
+              const diag = diagnoseCloudError(getRes);
+              updateCloudStatusBadge('연결 오류', 'error');
+              setCloudDiag(`동기화 조회 실패 · ${diag.detail}`, 'error');
+              if (showFeedback) showToast(`⚠️ 클라우드 반영 실패: ${diag.short}`);
+              return { ok: false, reason: diag.short, detail: diag.detail };
+            }
           }
         }
 
-        if (!res.ok) {
-          const diag = diagnoseCloudError(res);
+        // 클라우드 내 유령('내 근무표' + 빈 일정) 자동 제거
+        for (const [k, v] of Object.entries(mergedBasket)) {
+          if (isPlaceholderProfile(v)) {
+            delete mergedBasket[k];
+          }
+        }
+
+        // 내 최신 프로필 반영 (동일 이름+부서로 이전 기기에서 남은 중복 항목이 있고 pinHash가 같다면 정리)
+        const serialized = serializeProfileForCloud(profile);
+        for (const [k, v] of Object.entries(mergedBasket)) {
+          if (k !== profile.id && v && v.name === serialized.name && parseInt(v.team, 10) === parseInt(serialized.team, 10) && (v.pinHash || '') === (serialized.pinHash || '')) {
+            delete mergedBasket[k];
+            if (colleagues[k]) delete colleagues[k];
+          }
+        }
+        mergedBasket[profile.id] = serialized;
+
+        // 2단계: POST로 병합된 전체 바스켓 안전 저장
+        const postRes = await pantryRequest(url, {
+          method: 'POST',
+          body: JSON.stringify(mergedBasket)
+        });
+
+        if (!postRes.ok) {
+          const diag = diagnoseCloudError(postRes);
           updateCloudStatusBadge('연결 오류', 'error');
           setCloudDiag(`업로드 실패 · ${diag.detail}`, 'error');
           if (showFeedback) {
@@ -1176,13 +1311,15 @@
           return { ok: false, reason: diag.short, detail: diag.detail };
         }
 
-        cloudBasketExists = true;
+        if (profile.id === myProfile.id) setPendingCloudSync(false);
+        const { colleagueCount } = applyCloudDataToLocal(mergedBasket);
+        lastAutoFetchAt = Date.now();
         updateCloudStatusBadge('동기화됨', 'ok');
-        setCloudDiag(`클라우드 업로드 완료 (${profile.name}, ${Object.keys(profile.overrides || {}).length}건)`, 'ok');
+        setCloudDiag(`클라우드 반영 완료 (${profile.name} · 동료 ${colleagueCount}명)`, 'ok');
         if (showFeedback) {
           showToast('☁️ 클라우드에 일정이 정상 반영되었습니다.');
         }
-        return { ok: true };
+        return { ok: true, colleagueCount };
       } catch (e) {
         const diag = diagnoseCloudError(e);
         updateCloudStatusBadge('연결 오류', 'error');
@@ -1194,7 +1331,7 @@
       }
     }
 
-    // 클라우드 동료 목록 가져오기 (GET 1회 우선 -> 바스켓 미생성 시에만 POST 초기화)
+    // 클라우드 동료 목록 불러오기 (+ 옵션에 따라 내 일정도 자동 병합 업로드)
     async function fetchCloudProfiles(isManual = false, alsoUploadMine = false) {
       const url = getCloudUrl();
       if (!url) {
@@ -1229,21 +1366,23 @@
           const isMissingBasket = (res.status === 400 || res.status === 404) &&
             (lowerTxt.includes('basket') || lowerTxt.includes('profiles'));
 
-          // 바스켓이 아직 없는 새 Pantry ID -> POST 1회로 바스켓 최초 생성
+          // 바스켓이 아직 없는 새 Pantry ID -> 이름이 설정돼 있다면 POST로 최초 생성
           if (isMissingBasket && (isManual || alsoUploadMine)) {
-            saveMyProfileLocal(false);
-            const initRes = await syncProfileToCloud(myProfile, false, true);
-            if (initRes.ok) {
-              setCloudDiag('새 클라우드 저장소(profiles) 생성 및 내 일정 업로드 완료', 'ok');
-              if (isManual) {
-                showToast('☁️ 클라우드 저장소를 새로 만들고 내 일정을 올렸습니다!');
+            if (hasConfiguredMyProfileName()) {
+              saveMyProfileLocal(false);
+              const initRes = await syncProfileToCloud(myProfile, false, {});
+              if (initRes.ok) {
+                if (isManual) showToast('☁️ 클라우드 저장소를 새로 만들고 내 일정을 올렸습니다!');
+                return true;
               }
+              if (isManual) showToast(`⚠️ 클라우드 초기화 실패: ${initRes.reason}`);
+              return false;
+            } else {
+              updateCloudStatusBadge('연결됨', 'ok');
+              setCloudDiag('클라우드 연결 정상 (이름 저장 시 내 일정이 자동 업로드됩니다)', 'ok');
+              if (isManual) showToast('✅ 클라우드 연결 확인! 이름 입력 후 저장하면 반영됩니다.');
               return true;
             }
-            if (isManual) {
-              showToast(`⚠️ 클라우드 초기화 실패: ${initRes.reason}`);
-            }
-            return false;
           }
 
           const diag = diagnoseCloudError(res);
@@ -1255,72 +1394,44 @@
           return false;
         }
 
-        cloudBasketExists = true;
-        let data = null;
+        let data = {};
         try {
-          data = JSON.parse(res.text || '{}');
+          data = JSON.parse(res.text || '{}') || {};
         } catch (parseErr) {
           setCloudDiag(`JSON 파싱 실패 · 응답: ${(res.text || '').slice(0, 80)}`, 'error');
           if (isManual) showToast('⚠️ 클라우드 데이터 형식이 올바르지 않습니다.');
           return false;
         }
 
-        if (data && typeof data === 'object') {
-          let colleagueCount = 0;
-          let changed = false;
+        const { colleagueCount } = applyCloudDataToLocal(data);
+        lastAutoFetchAt = Date.now();
 
-          for (const [id, prof] of Object.entries(data)) {
-            if (id !== myProfile.id && prof && prof.name && prof.team) {
-              const prev = colleagues[id];
-              const incomingTs = prof.updatedAt || 0;
-              const prevTs = prev ? (prev.updatedAt || 0) : -1;
-              const parsedOverrides = parseCloudOverrides(prof);
-
-              if (!prev || incomingTs >= prevTs) {
-                colleagues[id] = {
-                  id: id,
-                  name: prof.name,
-                  team: parseInt(prof.team, 10) || 3,
-                  pinHash: prof.pinHash || '',
-                  overrides: parsedOverrides,
-                  updatedAt: incomingTs || Date.now()
-                };
-                changed = true;
-              }
-              colleagueCount++;
-            }
+        // 내 일정 업로드가 요청되었거나, 오프라인 대기 변경사항이 있고 이름이 설정된 경우 병합 업로드
+        const shouldUpload = (alsoUploadMine || hasPendingCloudSync()) && hasConfiguredMyProfileName();
+        if (shouldUpload) {
+          saveMyProfileLocal(false);
+          const upRes = await syncProfileToCloud(myProfile, false, data);
+          if (!upRes.ok) {
+            if (isManual) showToast(`⚠️ 조회 성공, 업로드 실패: ${upRes.reason}`);
+            return false;
           }
-
-          if (changed) {
-            safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
-            updateProfileDropdown();
-            renderProfileListModal();
-            updateScheduleHeaderUI();
-            renderCalendar();
-          }
-
-          // UUID 최초 저장 시 내 프로필도 함께 병합 업로드 (1.3초 쿨다운 자동 적용)
-          if (alsoUploadMine) {
-            saveMyProfileLocal(false);
-            const upRes = await syncProfileToCloud(myProfile, false, false);
-            if (!upRes.ok) {
-              if (isManual) showToast(`⚠️ 동료 조회 성공, 내 일정 업로드 실패: ${upRes.reason}`);
-              return false;
-            }
-          }
-
-          updateCloudStatusBadge('동기화됨', 'ok');
-          setCloudDiag(`정상 연결 · 동료 ${colleagueCount}명 확인됨`, 'ok');
-
           if (isManual) {
-            if (colleagueCount > 0) {
-              showToast(`✅ 클라우드 갱신 완료! (동료 ${colleagueCount}명 최신 반영)`);
-            } else {
-              showToast('✅ 클라우드 연결 정상 (등록된 다른 동료 일정이 아직 없습니다).');
-            }
+            showToast(`✅ 클라우드 저장 및 동기화 완료! (동료 ${upRes.colleagueCount}명 반영)`);
           }
           return true;
         }
+
+        updateCloudStatusBadge('동기화됨', 'ok');
+        setCloudDiag(`정상 연결 · 동료 ${colleagueCount}명 최신 반영`, 'ok');
+
+        if (isManual) {
+          if (colleagueCount > 0) {
+            showToast(`✅ 클라우드 갱신 완료! (동료 ${colleagueCount}명 최신 반영)`);
+          } else {
+            showToast('✅ 클라우드 연결 정상 (등록된 다른 동료 일정이 아직 없습니다).');
+          }
+        }
+        return true;
       } catch (e) {
         const diag = diagnoseCloudError(e);
         updateCloudStatusBadge('연결 오류', 'error');
@@ -1336,7 +1447,6 @@
           refreshBtn.innerText = '🔄 클라우드 갱신';
         }
       }
-      return false;
     }
 
     function updateProfileDropdown() {
@@ -1673,12 +1783,16 @@
       const extractedSavedUuid = extractPantryUuid(savedPantry || '');
       if (extractedSavedUuid) {
         cloudPantryId = extractedSavedUuid;
+      } else {
+        cloudPantryId = DEFAULT_PANTRY_ID;
+        safeStorage.setItem(STORAGE_KEY_PANTRY_ID, DEFAULT_PANTRY_ID);
       }
 
+      sanitizeLocalColleagues();
       updateOnlineStatusUI();
       updateProfileDropdown();
       updateScheduleHeaderUI();
-      fetchCloudProfiles(false);
+      fetchCloudProfiles(false, hasPendingCloudSync());
 
       document.getElementById('alarmTimeD').value = alarmTimes['D'];
       document.getElementById('alarmTimeA').value = alarmTimes['A'];
@@ -1797,7 +1911,7 @@
           saveMyProfileLocal(true);
         } else {
           safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
-          syncProfileToCloud(activeProf, false);
+          scheduleCloudSync(activeProf);
         }
         showToast(`${ymd} 일정이 기본 순환 근무로 복원되었습니다.`);
 
@@ -2775,9 +2889,19 @@
     function setupEventListeners() {
       window.addEventListener('online', () => {
         updateOnlineStatusUI();
-        fetchCloudProfiles(false);
+        fetchCloudProfiles(false, hasPendingCloudSync());
       });
       window.addEventListener('offline', updateOnlineStatusUI);
+
+      // 앱을 다시 화면으로 띄울 때 자동 동기화 (최소 60초 간격 제한으로 429 방지)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && navigator.onLine) {
+          const elapsed = Date.now() - lastAutoFetchAt;
+          if (elapsed >= 60000 || hasPendingCloudSync()) {
+            fetchCloudProfiles(false, hasPendingCloudSync());
+          }
+        }
+      });
 
       // 프로필 및 관리자 이벤트 리스너
       document.getElementById('btnOpenProfileModal').addEventListener('click', openProfileModal);
@@ -2823,7 +2947,7 @@
         if (isValidPantryId(cloudPantryId)) {
           btn.disabled = true;
           btn.innerText = '☁️ 클라우드 반영 중...';
-          const res = await syncProfileToCloud(myProfile, false, false);
+          const res = await syncProfileToCloud(myProfile, false, null);
           btn.disabled = false;
           btn.innerText = '내 프로필 저장 & 클라우드 반영';
           if (res.ok) {
@@ -2843,12 +2967,12 @@
         const btn = document.getElementById('btnSavePantryId');
         const rawInput = (document.getElementById('inputPantryId').value || '').trim();
         if (!rawInput) {
-          cloudPantryId = '';
-          cloudBasketExists = false;
-          safeStorage.setItem(STORAGE_KEY_PANTRY_ID, '');
+          cloudPantryId = DEFAULT_PANTRY_ID;
+          document.getElementById('inputPantryId').value = cloudPantryId;
+          safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
           updateCloudStatusBadge();
-          setCloudDiag('');
-          showToast('클라우드 동기화 ID가 해제되었습니다.');
+          setCloudDiag('기본 팀 클라우드 ID로 복원되었습니다.', 'info');
+          showToast('기본 클라우드 ID로 복원되었습니다.');
           return;
         }
         const extractedUuid = extractPantryUuid(rawInput);
@@ -2858,12 +2982,11 @@
           return;
         }
         cloudPantryId = extractedUuid;
-        cloudBasketExists = false;
         document.getElementById('inputPantryId').value = cloudPantryId;
         safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
         saveMyProfileLocal(false);
         updateCloudStatusBadge('연결 중...', 'info');
-        setCloudDiag('클라우드 서버(getpantry.cloud) 연결 확인 중...', 'info');
+        setCloudDiag('클라우드 서버(getpantry.cloud) 동기화 중...', 'info');
 
         btn.disabled = true;
         btn.innerText = '연결중';
