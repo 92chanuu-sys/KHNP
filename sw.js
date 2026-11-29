@@ -1,8 +1,29 @@
-// 초안전 오프라인 서비스워커 (Network-First Dynamic Cache)
-const CACHE_NAME = 'khnp-v3';
+// 오프라인 완전 지원 서비스워커 (Tailwind CDN Opaque 캐싱 + 약신호 타임아웃 + API 제외)
+const CACHE_NAME = 'khnp-v4';
+const CORE_ASSETS = [
+  './',
+  './index.html',
+  './manifest.json'
+];
+const TAILWIND_CDN = 'https://cdn.tailwindcss.com';
 
 self.addEventListener('install', function(e) {
   self.skipWaiting();
+  e.waitUntil(
+    caches.open(CACHE_NAME).then(function(cache) {
+      // 핵심 로컬 파일 사전 캐싱
+      const localPromises = cache.addAll(CORE_ASSETS).catch(function() {});
+      // Tailwind CSS CDN 사전 캐싱 (Opaque 응답 허용)
+      const cdnPromise = fetch(new Request(TAILWIND_CDN, { mode: 'no-cors' }))
+        .then(function(res) {
+          if (res && (res.status === 200 || res.type === 'opaque')) {
+            return cache.put(TAILWIND_CDN, res);
+          }
+        })
+        .catch(function() {});
+      return Promise.all([localPromises, cdnPromise]);
+    })
+  );
 });
 
 self.addEventListener('activate', function(e) {
@@ -19,15 +40,58 @@ self.addEventListener('activate', function(e) {
   );
 });
 
+function fetchWithTimeout(request, ms) {
+  return new Promise(function(resolve, reject) {
+    const timer = setTimeout(function() {
+      reject(new Error('Network timeout'));
+    }, ms);
+    fetch(request).then(function(res) {
+      clearTimeout(timer);
+      resolve(res);
+    }).catch(function(err) {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
 self.addEventListener('fetch', function(e) {
   if (e.request.method !== 'GET') return;
 
+  const url = new URL(e.request.url);
+
+  // 1. 클라우드 동기화 API(GetPantry)는 캐싱하지 않고 항상 실시간 네트워크로 요청
+  if (url.hostname.includes('getpantry.cloud')) {
+    return;
+  }
+
+  // 2. Tailwind CDN은 Cache-First + 백그라운드 갱신 (Opaque status === 0 허용)
+  if (url.hostname.includes('cdn.tailwindcss.com')) {
+    e.respondWith(
+      caches.match(e.request).then(function(cached) {
+        const networkFetch = fetch(e.request).then(function(res) {
+          if (res && (res.status === 200 || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(function(cache) {
+              cache.put(e.request, copy);
+            });
+          }
+          return res;
+        }).catch(function() {
+          return cached;
+        });
+        return cached || networkFetch;
+      })
+    );
+    return;
+  }
+
+  // 3. 페이지 탐색 및 기타 리소스: Network-First (약신호 3초 타임아웃 -> 즉시 캐시 전환)
   e.respondWith(
-    // 1. 온라인일 때는 인터넷에서 최신 페이지를 정상적으로 열고 캐시에 자동 백업
-    fetch(e.request)
+    fetchWithTimeout(e.request, 3000)
       .then(function(res) {
-        if (res && res.status === 200) {
-          var copy = res.clone();
+        if (res && (res.status === 200 || res.type === 'opaque')) {
+          const copy = res.clone();
           caches.open(CACHE_NAME).then(function(cache) {
             cache.put(e.request, copy);
           });
@@ -35,12 +99,11 @@ self.addEventListener('fetch', function(e) {
         return res;
       })
       .catch(function() {
-        // 2. 오프라인(비행기 모드)일 때는 저장된 캐시에서 즉시 띄움
         return caches.match(e.request).then(function(matched) {
           if (matched) return matched;
           if (e.request.mode === 'navigate') {
-            return caches.match('./').then(function(r) {
-              return r || caches.match('index.html');
+            return caches.match('./index.html').then(function(r) {
+              return r || caches.match('./');
             });
           }
         });
