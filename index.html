@@ -82,8 +82,11 @@
           <span class="text-[10px] px-1.5 py-0.5 rounded-full font-semibold border border-cyan-500/40 bg-cyan-950/40 text-cyan-300" id="myTeamBadge">발전 3부</span>
           <span id="offlineBadge" class="hidden text-[10px] px-1.5 py-0.5 rounded-full font-semibold bg-amber-950/80 text-amber-300 border border-amber-600/50">오프라인</span>
         </div>
-        <div id="todayShiftBadge" class="text-xs font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shadow-sm shrink-0">
-          --
+        <div class="flex items-center gap-1.5">
+          <div id="todayShiftBadge" class="text-xs font-bold px-2 py-0.5 rounded-md border flex items-center gap-1 shadow-sm shrink-0">
+            --
+          </div>
+          <span id="appVersionBadge" class="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-800/90 text-slate-400 border border-slate-700/80 shrink-0">v9</span>
         </div>
       </div>
 
@@ -494,11 +497,21 @@
             <button id="btnSaveMyProfile" type="button" class="w-full py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-xs font-bold text-white active:scale-95 transition mt-1">
               내 프로필 저장 & 클라우드 반영
             </button>
-            <div class="pt-2 border-t border-slate-800">
-              <button id="btnCopyMyShareCode" type="button" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/50 text-xs font-bold text-cyan-300 flex items-center justify-center gap-1.5 active:scale-95 transition">
-                <span>📋 내 스케줄 공유 코드 복사</span>
+            <div class="pt-2 border-t border-slate-800 space-y-2">
+              <button id="btnDeleteMyCloudProfile" type="button" class="w-full py-2 rounded-xl bg-rose-950/50 hover:bg-rose-900/70 border border-rose-500/40 text-xs font-bold text-rose-300 flex items-center justify-center gap-1.5 active:scale-95 transition">
+                <span>🗑️ 클라우드에서 내 프로필 삭제</span>
               </button>
-              <p class="text-[10px] text-slate-400 text-center mt-1">내 대근·휴가 일정과 Firebase 동기화 주소를 동료에게 한 번에 전달</p>
+              <div id="cloudDeleteConfirmBox" class="hidden p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/50 space-y-2">
+                <p class="text-[11px] text-rose-200 leading-relaxed">
+                  클라우드에 공유된 내 프로필을 삭제합니다.<br>
+                  <span class="text-slate-300">(내 기기의 대근·휴가 일정은 그대로 유지됩니다)</span>
+                </p>
+                <div class="flex gap-1.5">
+                  <button id="btnCancelDeleteCloud" type="button" class="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 font-medium active:scale-95 transition">취소</button>
+                  <button id="btnConfirmDeleteCloud" type="button" class="flex-1 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-[11px] text-white font-bold active:scale-95 transition">삭제 실행</button>
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-400 text-center">동료 목록에서 내 일정을 내리고 싶을 때 사용 (기기 일정 유지)</p>
             </div>
           </div>
         </div>
@@ -523,27 +536,9 @@
         <div class="p-3 rounded-xl bg-surface border border-slate-700/80 text-xs">
           <div class="font-bold text-slate-200 mb-2 flex items-center justify-between">
             <span>동료 근무표 목록</span>
-            <div class="flex items-center gap-2">
-              <button id="btnToggleImportCode" type="button" class="text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold underline">
-                ➕ 동료 코드 등록
-              </button>
-              <button id="btnRefreshProfilesCloud" type="button" class="text-[10px] text-cyan-400 hover:text-cyan-300 font-medium underline">
-                🔄 클라우드 갱신
-              </button>
-            </div>
-          </div>
-
-          <!-- 동료 코드 직접 입력 박스 (토글 가능) -->
-          <div id="colleagueImportBox" class="hidden p-2.5 rounded-xl bg-slate-900 border border-emerald-500/50 mb-2.5 space-y-1.5">
-            <div class="text-[11px] text-emerald-300 font-semibold flex items-center justify-between">
-              <span>동료 스케줄 코드 붙여넣기</span>
-              <button id="btnCloseImportBox" type="button" class="text-slate-400 hover:text-white text-xs">✕</button>
-            </div>
-            <div class="flex gap-1.5">
-              <input type="text" id="inputColleagueCode" placeholder="전달받은 코드(KHNP-...) 붙여넣기" class="flex-1 bg-surface border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px] font-mono focus:outline-none focus:border-emerald-500">
-              <button id="btnSubmitColleagueCode" type="button" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold active:scale-95 transition whitespace-nowrap">등록</button>
-            </div>
-            <p class="text-[10px] text-slate-400">동료에게 복사받은 코드를 붙여넣으면 즉시 읽기 전용 근무표로 등록됩니다.</p>
+            <button id="btnRefreshProfilesCloud" type="button" class="text-[10px] text-cyan-400 hover:text-cyan-300 font-medium underline">
+              🔄 클라우드 갱신
+            </button>
           </div>
 
           <div class="space-y-1.5 max-h-44 overflow-y-auto modal-scroll" id="profileListContainer">
@@ -889,10 +884,12 @@
     /* ==========================================================================
        개인별 1인 관리자 & 동료 근무표 조회 엔진 (Firebase Realtime Database REST API)
        ========================================================================== */
+    const APP_VERSION = 'v9';
     const STORAGE_KEY_MY_PROFILE = 'khnp_my_profile';
     const STORAGE_KEY_COLLEAGUES = 'khnp_colleagues_list';
     const STORAGE_KEY_FIREBASE_URL = 'khnp_cloud_firebase_url';
     const STORAGE_KEY_PENDING_SYNC = 'khnp_pending_cloud_sync';
+    const STORAGE_KEY_CLOUD_SHARE_ENABLED = 'khnp_cloud_share_enabled';
 
     // ★ 팀 공용 Firebase Realtime Database 주소를 아래 따옴표 안에 넣으면 모든 동료가 별도 입력 없이 자동 연동됩니다.
     // 예: 'https://khnp-shift-default-rtdb.asia-southeast1.firebasedatabase.app'
@@ -982,6 +979,29 @@
       return safeStorage.getItem(STORAGE_KEY_PENDING_SYNC) === '1';
     }
 
+    function isCloudShareEnabled() {
+      return safeStorage.getItem(STORAGE_KEY_CLOUD_SHARE_ENABLED) !== '0';
+    }
+
+    function setCloudShareEnabled(enabled) {
+      safeStorage.setItem(STORAGE_KEY_CLOUD_SHARE_ENABLED, enabled ? '1' : '0');
+    }
+
+    function updateMyProfileStatusText() {
+      const el = document.getElementById('myProfileStatusText');
+      if (!el) return;
+      if (!isCloudShareEnabled()) {
+        el.innerText = '클라우드 공유 중단됨';
+        el.className = 'text-[10px] text-amber-400 font-semibold';
+      } else if (myProfile.pin) {
+        el.innerText = '관리자 PIN 등록됨';
+        el.className = 'text-[10px] text-cyan-400 font-semibold';
+      } else {
+        el.innerText = '관리자 (수정 가능)';
+        el.className = 'text-[10px] text-cyan-400 font-semibold';
+      }
+    }
+
     function setCloudDiag(message, level = 'info') {
       const box = document.getElementById('cloudDiagBox');
       if (!box) return;
@@ -1014,10 +1034,16 @@
         return;
       }
       if (isValidFirebaseUrl(cloudFirebaseUrl)) {
-        badge.innerText = navigator.onLine ? '자동 동기화' : '오프라인';
-        badge.className = navigator.onLine
-          ? 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50'
-          : 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-slate-800 text-slate-300 border border-slate-600';
+        if (!navigator.onLine) {
+          badge.innerText = '오프라인';
+          badge.className = 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-slate-800 text-slate-300 border border-slate-600';
+        } else if (!isCloudShareEnabled()) {
+          badge.innerText = '조회 전용';
+          badge.className = 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-cyan-950/70 text-cyan-300 border border-cyan-700/50';
+        } else {
+          badge.innerText = '자동 동기화';
+          badge.className = 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50';
+        }
       } else {
         badge.innerText = '미설정';
         badge.className = 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-950/70 text-amber-300 border border-amber-700/50';
@@ -1162,12 +1188,13 @@
       }
     }
 
-    // 클라우드 데이터를 로컬 동료 목록에 반영 (내 ID 및 유령 프로필 자동 제외)
+    // 클라우드 데이터를 로컬 동료 목록에 반영 (내 ID·유령 프로필 제외 + 클라우드 삭제 동료 자동 제거)
     function applyCloudDataToLocal(data) {
       if (!data || typeof data !== 'object') return { colleagueCount: 0, changed: false };
       let colleagueCount = 0;
       let changed = false;
       const myKey = sanitizeFirebaseKey(myProfile.id);
+      const validCloudIds = new Set();
 
       if (colleagues[myProfile.id]) { delete colleagues[myProfile.id]; changed = true; }
       if (colleagues[myKey]) { delete colleagues[myKey]; changed = true; }
@@ -1175,15 +1202,10 @@
       for (const [id, prof] of Object.entries(data)) {
         if (!prof || typeof prof !== 'object') continue;
         if (id === myProfile.id || id === myKey) continue;
-        if (isPlaceholderProfile(prof)) {
-          if (colleagues[id]) {
-            delete colleagues[id];
-            changed = true;
-          }
-          continue;
-        }
+        if (isPlaceholderProfile(prof)) continue;
         if (!prof.name || !prof.team) continue;
 
+        validCloudIds.add(id);
         const prev = colleagues[id];
         const incomingTs = prof.updatedAt || 0;
         const prevTs = prev ? (prev.updatedAt || 0) : -1;
@@ -1203,19 +1225,38 @@
         colleagueCount++;
       }
 
+      // 클라우드에서 삭제된 동료는 로컬 목록에서도 자동 제거
+      let removedActive = false;
+      for (const existingId of Object.keys(colleagues)) {
+        if (!validCloudIds.has(existingId)) {
+          delete colleagues[existingId];
+          changed = true;
+          if (activeProfileId === existingId) {
+            removedActive = true;
+          }
+        }
+      }
+
+      if (removedActive) {
+        activeProfileId = '__my__';
+      }
+
       if (changed) {
         safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
         updateProfileDropdown();
         renderProfileListModal();
         updateScheduleHeaderUI();
         renderCalendar();
+        if (removedActive) {
+          updateDashboard();
+        }
       }
       return { colleagueCount, changed };
     }
 
     // 대근 연속 클릭 시 0.8초 디바운스로 깔끔하게 업로드
     function scheduleCloudSync(profile) {
-      if (profile.id === myProfile.id && !hasConfiguredMyProfileName()) return;
+      if (profile.id === myProfile.id && (!hasConfiguredMyProfileName() || !isCloudShareEnabled())) return;
       if (!getFirebaseBaseUrl()) return;
       if (!navigator.onLine) {
         if (profile.id === myProfile.id) setPendingCloudSync(true);
@@ -1233,7 +1274,7 @@
       safeStorage.setItem(STORAGE_KEY_MY_PROFILE, JSON.stringify(myProfile));
       safeStorage.setItem(STORAGE_KEY_TEAM, myProfile.team);
       safeStorage.setItem(STORAGE_KEY_OVERRIDES, JSON.stringify(myProfile.overrides || {}));
-      if (shouldSyncCloud && hasConfiguredMyProfileName()) {
+      if (shouldSyncCloud && hasConfiguredMyProfileName() && isCloudShareEnabled()) {
         scheduleCloudSync(myProfile);
       }
     }
@@ -1296,6 +1337,48 @@
       }
     }
 
+    // 클라우드에서 내 프로필 노드만 삭제 (내 기기의 대근·휴가 일정은 유지 + 자동 재업로드 방지)
+    async function deleteMyProfileFromCloud() {
+      const nodeUrl = getProfileNodeUrl(myProfile.id);
+      if (!nodeUrl) {
+        showToast('⚠️ Firebase 주소가 설정되어 있지 않습니다.');
+        return { ok: false, reason: '주소 미설정' };
+      }
+      if (!navigator.onLine) {
+        showToast('📴 오프라인 상태에서는 클라우드 프로필을 삭제할 수 없습니다.');
+        return { ok: false, reason: '오프라인' };
+      }
+
+      try {
+        const delRes = await firebaseRequest(nodeUrl, { method: 'DELETE' });
+        if (!delRes.ok) {
+          const diag = diagnoseCloudError(delRes);
+          updateCloudStatusBadge('삭제 실패', 'error');
+          setCloudDiag(`삭제 실패 · ${diag.detail}`, 'error');
+          showToast(`⚠️ 클라우드 삭제 실패: ${diag.short}`);
+          return { ok: false, reason: diag.short };
+        }
+
+        if (cloudSyncDebounceTimer) {
+          clearTimeout(cloudSyncDebounceTimer);
+          cloudSyncDebounceTimer = null;
+        }
+        setCloudShareEnabled(false);
+        setPendingCloudSync(false);
+        updateMyProfileStatusText();
+        updateCloudStatusBadge();
+        setCloudDiag('클라우드에서 내 프로필을 삭제했습니다. (내 기기 일정은 유지됨)', 'ok');
+        showToast('🗑️ 클라우드에서 내 프로필이 삭제되었습니다. (기기 일정 유지)');
+        return { ok: true };
+      } catch (e) {
+        const diag = diagnoseCloudError(e);
+        updateCloudStatusBadge('삭제 실패', 'error');
+        setCloudDiag(`삭제 실패 · ${diag.detail}`, 'error');
+        showToast(`⚠️ 클라우드 삭제 실패: ${diag.short}`);
+        return { ok: false, reason: diag.short };
+      }
+    }
+
     // Firebase에서 전체 동료 목록 불러오기 (+ 필요 시 내 일정 업로드)
     async function fetchCloudProfiles(isManual = false, alsoUploadMine = false) {
       const colUrl = getProfilesCollectionUrl();
@@ -1324,8 +1407,8 @@
       }
 
       try {
-        // 1. 내 일정 업로드가 필요한 경우 먼저 내 노드 PUT
-        const shouldUpload = (alsoUploadMine || hasPendingCloudSync()) && hasConfiguredMyProfileName();
+        // 1. 내 일정 업로드가 필요한 경우 먼저 내 노드 PUT (공유 중단 상태면 생략)
+        const shouldUpload = (alsoUploadMine || hasPendingCloudSync()) && hasConfiguredMyProfileName() && isCloudShareEnabled();
         if (shouldUpload) {
           saveMyProfileLocal(false);
           const upRes = await syncProfileToCloud(myProfile, false);
@@ -1358,14 +1441,18 @@
         }
 
         const myKey = sanitizeFirebaseKey(myProfile.id);
-        // 이미 이름이 설정된 기존 사용자가 Firebase에 아직 등록되지 않은 경우 1회 자동 업로드
-        if (!shouldUpload && hasConfiguredMyProfileName() && !data[myKey]) {
+        // 이미 이름이 설정된 기존 사용자가 공유 허용 상태이며 Firebase에 아직 등록되지 않은 경우 1회 자동 업로드
+        if (!shouldUpload && hasConfiguredMyProfileName() && isCloudShareEnabled() && !data[myKey]) {
           await syncProfileToCloud(myProfile, false);
         }
 
         const { colleagueCount } = applyCloudDataToLocal(data);
         lastAutoFetchAt = Date.now();
-        updateCloudStatusBadge('동기화됨', 'ok');
+        if (isCloudShareEnabled()) {
+          updateCloudStatusBadge('동기화됨', 'ok');
+        } else {
+          updateCloudStatusBadge();
+        }
         setCloudDiag(`Firebase 정상 연결 · 동료 ${colleagueCount}명 최신 반영`, 'ok');
 
         if (isManual) {
@@ -1467,8 +1554,10 @@
       document.getElementById('inputProfileName').value = myProfile.name === '내 근무표' ? '' : myProfile.name;
       document.getElementById('inputProfileTeam').value = myProfile.team || currentTeam;
       document.getElementById('inputProfilePin').value = myProfile.pin || '';
-      document.getElementById('myProfileStatusText').innerText = myProfile.pin ? '관리자 PIN 등록됨' : '관리자 (수정 가능)';
+      updateMyProfileStatusText();
       document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl || '';
+      const delBox = document.getElementById('cloudDeleteConfirmBox');
+      if (delBox) delBox.classList.add('hidden');
       updateCloudStatusBadge();
       renderProfileListModal();
       document.getElementById('profileModal').classList.remove('hidden');
@@ -1485,7 +1574,7 @@
 
       const keys = Object.keys(colleagues);
       if (keys.length === 0) {
-        container.innerHTML = '<div class="text-[11px] text-slate-500 py-3 text-center">등록된 동료 근무표가 없습니다.<br>상단 <span class="text-emerald-400 font-semibold">[➕ 동료 코드 등록]</span> 또는 <span class="text-cyan-400 font-semibold">[🔄 클라우드 갱신]</span>을 이용하세요.</div>';
+        container.innerHTML = '<div class="text-[11px] text-slate-500 py-3 text-center">등록된 동료 근무표가 없습니다.<br>동료가 프로필을 저장하면 자동 표시되며, 상단 <span class="text-cyan-400 font-semibold">[🔄 클라우드 갱신]</span>으로 즉시 확인할 수 있습니다.</div>';
         return;
       }
 
@@ -1533,106 +1622,6 @@
           showToast(`'${cName}' 동료 근무표가 삭제되었습니다.`);
         });
       });
-    }
-
-    function generateShareCode() {
-      const payload = {
-        v: 3,
-        id: sanitizeFirebaseKey(myProfile.id || ('u_' + Date.now().toString(36))),
-        name: myProfile.name || '동료',
-        team: myProfile.team || currentTeam,
-        pinHash: hashPin(myProfile.pin),
-        firebaseUrl: getFirebaseBaseUrl() || '',
-        overrides: myProfile.overrides || {},
-        updatedAt: Date.now()
-      };
-      const jsonStr = JSON.stringify(payload);
-      return 'KHNP-' + btoa(encodeURIComponent(jsonStr));
-    }
-
-    function copyMyShareCode() {
-      const code = generateShareCode();
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).then(() => {
-          showToast('📋 내 스케줄 공유 코드가 복사되었습니다! 카톡 등으로 전달하세요.');
-        }).catch(() => {
-          fallbackCopyText(code);
-        });
-      } else {
-        fallbackCopyText(code);
-      }
-    }
-
-    function fallbackCopyText(text) {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      try {
-        document.execCommand('copy');
-        showToast('📋 내 스케줄 공유 코드가 복사되었습니다! 카톡 등으로 전달하세요.');
-      } catch (e) {
-        showToast('⚠️ 클립보드 복사 권한이 제한되어 있습니다.');
-      }
-      document.body.removeChild(ta);
-    }
-
-    function importColleagueShareCode(rawCode) {
-      try {
-        let clean = (rawCode || '').trim();
-        if (!clean) {
-          showToast('⚠️ 스케줄 코드를 입력해주세요.');
-          return false;
-        }
-        if (clean.startsWith('KHNP-')) {
-          clean = clean.slice(5);
-        }
-        const jsonStr = decodeURIComponent(atob(clean));
-        const data = JSON.parse(jsonStr);
-
-        if (!data.name || !data.team) {
-          showToast('⚠️ 유효하지 않은 스케줄 코드 형식입니다.');
-          return false;
-        }
-
-        const cid = data.id || ('colleague_' + Date.now().toString(36));
-        colleagues[cid] = {
-          id: cid,
-          name: data.name,
-          team: parseInt(data.team, 10) || 3,
-          pinHash: data.pinHash || '',
-          overrides: data.overrides || {},
-          updatedAt: data.updatedAt || Date.now()
-        };
-
-        safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
-
-        // 공유 코드에 Firebase 주소가 포함되어 있고 내 기기에 미설정이면 자동 연결
-        let cloudAutoLinked = false;
-        const sharedFbUrl = normalizeFirebaseUrl(data.firebaseUrl || '');
-        if (sharedFbUrl && !isValidFirebaseUrl(cloudFirebaseUrl)) {
-          cloudFirebaseUrl = sharedFbUrl;
-          safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
-          document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl;
-          updateCloudStatusBadge();
-          cloudAutoLinked = true;
-          saveMyProfileLocal(false);
-          scheduleCloudSync(myProfile);
-        }
-
-        updateProfileDropdown();
-        renderProfileListModal();
-        showToast(cloudAutoLinked
-          ? `✅ ${data.name} (${data.team}부) 등록 및 클라우드 자동 연동 완료!`
-          : `✅ ${data.name} (${data.team}부) 동료 스케줄이 등록되었습니다!`);
-        return true;
-      } catch (err) {
-        showToast('⚠️ 코드를 해석할 수 없습니다. 전체 코드가 맞는지 확인해주세요.');
-        return false;
-      }
     }
 
     function openAdminAuthModal() {
@@ -2888,6 +2877,9 @@
         myProfile.pin = pinVal;
         currentTeam = teamVal;
 
+        // 명시적 저장 시 클라우드 공유 다시 활성화
+        setCloudShareEnabled(true);
+        updateMyProfileStatusText();
         saveMyProfileLocal(false);
         switchActiveProfile('__my__');
         renderTeamButtons();
@@ -2954,27 +2946,30 @@
         }
       });
 
-      document.getElementById('btnCopyMyShareCode').addEventListener('click', copyMyShareCode);
-
-      const importBox = document.getElementById('colleagueImportBox');
-      document.getElementById('btnToggleImportCode').addEventListener('click', () => {
-        if (importBox) {
-          importBox.classList.toggle('hidden');
-          if (!importBox.classList.contains('hidden')) {
-            document.getElementById('inputColleagueCode').focus();
-          }
+      // 클라우드 내 프로필 삭제 (2단계 확인)
+      const deleteConfirmBox = document.getElementById('cloudDeleteConfirmBox');
+      document.getElementById('btnDeleteMyCloudProfile').addEventListener('click', () => {
+        if (deleteConfirmBox) {
+          deleteConfirmBox.classList.toggle('hidden');
         }
       });
 
-      document.getElementById('btnCloseImportBox').addEventListener('click', () => {
-        if (importBox) importBox.classList.add('hidden');
+      document.getElementById('btnCancelDeleteCloud').addEventListener('click', () => {
+        if (deleteConfirmBox) deleteConfirmBox.classList.add('hidden');
       });
 
-      document.getElementById('btnSubmitColleagueCode').addEventListener('click', () => {
-        const input = document.getElementById('inputColleagueCode');
-        if (input && importColleagueShareCode(input.value)) {
-          input.value = '';
-          if (importBox) importBox.classList.add('hidden');
+      document.getElementById('btnConfirmDeleteCloud').addEventListener('click', async () => {
+        const confirmBtn = document.getElementById('btnConfirmDeleteCloud');
+        confirmBtn.disabled = true;
+        confirmBtn.innerText = '삭제 중...';
+        try {
+          const res = await deleteMyProfileFromCloud();
+          if (res.ok && deleteConfirmBox) {
+            deleteConfirmBox.classList.add('hidden');
+          }
+        } finally {
+          confirmBtn.disabled = false;
+          confirmBtn.innerText = '삭제 실행';
         }
       });
 
@@ -3173,6 +3168,8 @@
     }
 
     window.onload = function () {
+      const verBadge = document.getElementById('appVersionBadge');
+      if (verBadge) verBadge.innerText = APP_VERSION;
       loadSettings();
       renderTeamButtons();
       updateDashboard();

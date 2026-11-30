@@ -1,5 +1,5 @@
 // 오프라인 완전 지원 서비스워커 (Tailwind CDN Opaque 캐싱 + 약신호 타임아웃 + API 제외)
-const CACHE_NAME = 'khnp-v8';
+const CACHE_NAME = 'khnp-v9';
 const CORE_ASSETS = [
   './',
   './index.html',
