@@ -498,24 +498,24 @@
               <button id="btnCopyMyShareCode" type="button" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-cyan-500/50 text-xs font-bold text-cyan-300 flex items-center justify-center gap-1.5 active:scale-95 transition">
                 <span>📋 내 스케줄 공유 코드 복사</span>
               </button>
-              <p class="text-[10px] text-slate-400 text-center mt-1">내 대근·휴가 일정과 클라우드 ID를 동료에게 한 번에 전달</p>
+              <p class="text-[10px] text-slate-400 text-center mt-1">내 대근·휴가 일정과 Firebase 동기화 주소를 동료에게 한 번에 전달</p>
             </div>
           </div>
         </div>
 
-        <!-- 2. 클라우드 동기화 ID 설정 (Pantry UUID) -->
+        <!-- 2. 클라우드 동기화 주소 설정 (Firebase Realtime Database) -->
         <div class="p-3 rounded-xl bg-surface border border-slate-700/80 mb-3 text-xs">
           <div class="font-bold text-slate-200 mb-1.5 flex items-center justify-between">
-            <span>☁️ 클라우드 동기화 ID (Pantry)</span>
+            <span>🔥 클라우드 동기화 주소 (Firebase)</span>
             <span id="cloudStatusBadge" class="text-[10px] px-1.5 py-0.5 rounded font-semibold bg-amber-950/70 text-amber-300 border border-amber-700/50">미설정</span>
           </div>
           <div class="flex gap-1.5">
-            <input type="text" id="inputPantryId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px] font-mono focus:outline-none focus:border-cyan-500">
-            <button id="btnSavePantryId" type="button" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold active:scale-95 transition whitespace-nowrap">저장</button>
+            <input type="url" id="inputFirebaseUrl" placeholder="https://프로젝트-default-rtdb.asia-southeast1.firebasedatabase.app" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-white text-[11px] font-mono focus:outline-none focus:border-cyan-500">
+            <button id="btnSaveFirebaseUrl" type="button" class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold active:scale-95 transition whitespace-nowrap">저장</button>
           </div>
           <div id="cloudDiagBox" class="hidden mt-2 p-2 rounded-lg bg-slate-950/90 border border-slate-700/70 text-[10px] font-mono text-slate-300 break-all leading-relaxed"></div>
           <p class="text-[10px] text-slate-400 mt-1.5 leading-relaxed">
-            팀 공용 클라우드 ID가 기본 연동되어 앱 실행·복귀 시 자동 동기화됩니다. (이름을 저장해야 내 일정이 동료에게 공유됩니다)
+            팀 공용 Firebase 주소가 기본 연동되어 앱 실행·복귀·일정 수정 시 자동 동기화됩니다. (이름을 저장해야 내 일정이 동료에게 공유됩니다)
           </p>
         </div>
 
@@ -887,17 +887,18 @@
     }
 
     /* ==========================================================================
-       개인별 1인 관리자 & 동료 근무표 조회 엔진 (GET->Merge->POST & 자동 동기화)
+       개인별 1인 관리자 & 동료 근무표 조회 엔진 (Firebase Realtime Database REST API)
        ========================================================================== */
     const STORAGE_KEY_MY_PROFILE = 'khnp_my_profile';
     const STORAGE_KEY_COLLEAGUES = 'khnp_colleagues_list';
-    const STORAGE_KEY_PANTRY_ID = 'khnp_cloud_pantry_id';
+    const STORAGE_KEY_FIREBASE_URL = 'khnp_cloud_firebase_url';
     const STORAGE_KEY_PENDING_SYNC = 'khnp_pending_cloud_sync';
-    const DEFAULT_PANTRY_ID = 'f8531fc2-ddd4-4a32-96c1-aa37667d66bc';
-    const UUID_EXTRACT_REGEX = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
-    let cloudPantryId = DEFAULT_PANTRY_ID;
-    let lastCloudRequestAt = 0;
+    // ★ 팀 공용 Firebase Realtime Database 주소를 아래 따옴표 안에 넣으면 모든 동료가 별도 입력 없이 자동 연동됩니다.
+    // 예: 'https://khnp-shift-default-rtdb.asia-southeast1.firebasedatabase.app'
+    const DEFAULT_FIREBASE_URL = 'https://khnpshift-default-rtdb.asia-southeast1.firebasedatabase.app';
+
+    let cloudFirebaseUrl = DEFAULT_FIREBASE_URL;
     let lastAutoFetchAt = 0;
     let cloudRequestInFlight = false;
     let cloudSyncDebounceTimer = null;
@@ -915,21 +916,49 @@
     let activeProfileId = '__my__';
     let unlockedAdminProfiles = new Set();
 
-    // 문자열 또는 전체 Pantry URL에서 UUID만 안전하게 추출
-    function extractPantryUuid(raw) {
+    // Firebase Realtime Database 키로 안전한 문자만 허용 (., #, $, [, ], / 제거)
+    function sanitizeFirebaseKey(rawKey) {
+      return String(rawKey || '').replace(/[.#$\[\]\/\s]+/g, '_');
+    }
+
+    // 입력된 Firebase URL 정규화 (https:// 보정, 끝 슬래시/경로 제거, 도메인 검증)
+    function normalizeFirebaseUrl(raw) {
       if (typeof raw !== 'string') return '';
-      const m = raw.trim().match(UUID_EXTRACT_REGEX);
-      return m ? m[0].toLowerCase() : '';
+      let trimmed = raw.trim();
+      if (!trimmed) return '';
+      if (trimmed.startsWith('http://')) {
+        trimmed = 'https://' + trimmed.slice(7);
+      } else if (!trimmed.startsWith('https://')) {
+        trimmed = 'https://' + trimmed;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        const host = parsed.hostname.toLowerCase();
+        if (host.endsWith('.firebaseio.com') || host.endsWith('.firebasedatabase.app')) {
+          return parsed.origin;
+        }
+      } catch (e) {}
+      return '';
     }
 
-    function isValidPantryId(id) {
-      return !!extractPantryUuid(id);
+    function isValidFirebaseUrl(url) {
+      return !!normalizeFirebaseUrl(url);
     }
 
-    function getCloudUrl() {
-      const uuid = extractPantryUuid(cloudPantryId);
-      if (!uuid) return null;
-      return `https://getpantry.cloud/apiv1/pantry/${uuid}/basket/profiles`;
+    function getFirebaseBaseUrl() {
+      return normalizeFirebaseUrl(cloudFirebaseUrl);
+    }
+
+    function getProfilesCollectionUrl() {
+      const base = getFirebaseBaseUrl();
+      return base ? `${base}/profiles.json` : null;
+    }
+
+    function getProfileNodeUrl(profileId) {
+      const base = getFirebaseBaseUrl();
+      if (!base) return null;
+      const safeId = sanitizeFirebaseKey(profileId);
+      return `${base}/profiles/${encodeURIComponent(safeId)}.json`;
     }
 
     // 이름이 미설정된 기본 플레이스홀더인지 판별 (동료 목록 유령 중복 방지)
@@ -984,7 +1013,7 @@
             : 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-cyan-950/70 text-cyan-300 border border-cyan-700/50';
         return;
       }
-      if (isValidPantryId(cloudPantryId)) {
+      if (isValidFirebaseUrl(cloudFirebaseUrl)) {
         badge.innerText = navigator.onLine ? '자동 동기화' : '오프라인';
         badge.className = navigator.onLine
           ? 'text-[10px] px-1.5 py-0.5 rounded font-semibold bg-emerald-950/70 text-emerald-300 border border-emerald-700/50'
@@ -1040,47 +1069,29 @@
       return prof.overrides;
     }
 
-    function sleepMs(ms) {
-      return new Promise(resolve => setTimeout(resolve, ms));
-    }
-
-    // GetPantry 요청 간격 제어(1.3초 쿨다운) + 429 자동 재시도 + GET/POST만 사용 (PUT CORS 차단 회피)
-    async function pantryRequest(url, options = {}) {
-      const MIN_GAP_MS = 1300;
-      const elapsed = Date.now() - lastCloudRequestAt;
-      if (lastCloudRequestAt > 0 && elapsed < MIN_GAP_MS) {
-        await sleepMs(MIN_GAP_MS - elapsed);
-      }
-
+    // Firebase Realtime Database REST 요청 (10초 타임아웃, CORS 공식 지원)
+    async function firebaseRequest(url, options = {}) {
       const fetchOpts = {
         method: options.method || 'GET',
-        mode: 'cors'
+        mode: 'cors',
+        cache: 'no-store'
       };
       if (options.body !== undefined) {
         fetchOpts.headers = { 'Content-Type': 'application/json' };
         fetchOpts.body = options.body;
       }
 
-      const attemptOnce = async () => {
-        lastCloudRequestAt = Date.now();
-        const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
-        if (controller) fetchOpts.signal = controller.signal;
-        try {
-          const res = await fetch(url, fetchOpts);
-          const text = await res.text().catch(() => '');
-          return { ok: res.ok, status: res.status, text };
-        } finally {
-          if (timer) clearTimeout(timer);
-        }
-      };
+      const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+      if (controller) fetchOpts.signal = controller.signal;
 
-      let result = await attemptOnce();
-      if (result.status === 429) {
-        await sleepMs(2200);
-        result = await attemptOnce();
+      try {
+        const res = await fetch(url, fetchOpts);
+        const text = await res.text().catch(() => '');
+        return { ok: res.ok, status: res.status, text };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      return result;
     }
 
     function diagnoseCloudError(errOrRes) {
@@ -1090,21 +1101,23 @@
           return { short: '서버 응답 시간 초과(10초)', detail: 'Timeout(10s) - 네트워크 지연 또는 사내망 차단' };
         }
         return {
-          short: '네트워크/CORS 차단 (외부망 확인)',
+          short: '네트워크 연결 실패 (외부망/VPN 확인)',
           detail: `${errOrRes.name || 'Error'}: ${errOrRes.message || 'Failed to fetch'}`
         };
       }
       const st = errOrRes.status;
-      const rawTxt = (errOrRes.text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-      if (st === 429) {
-        return { short: '요청 과다(HTTP 429) - 잠시 후 재시도', detail: `HTTP 429: ${rawTxt || 'Too Many Requests'}` };
+      const rawTxt = (errOrRes.text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+      if (st === 401 || st === 403) {
+        return {
+          short: 'Firebase 권한 거부 (규칙 설정 필요)',
+          detail: `HTTP ${st}: ${rawTxt || 'Permission denied'} — Firebase 콘솔 [Realtime Database > 규칙]에서 profiles 읽기/쓰기 허용 후 게시하세요.`
+        };
       }
-      if (st === 400 || st === 404) {
-        const lower = rawTxt.toLowerCase();
-        if (lower.includes('pantry') && (lower.includes('not exist') || lower.includes('invalid') || lower.includes('could not find'))) {
-          return { short: '유효하지 않은 Pantry ID (HTTP ' + st + ')', detail: `HTTP ${st}: ${rawTxt}` };
-        }
-        return { short: `서버 거부(HTTP ${st})`, detail: `HTTP ${st}: ${rawTxt || 'Bad Request'}` };
+      if (st === 404) {
+        return {
+          short: '존재하지 않는 DB 주소 (HTTP 404)',
+          detail: `HTTP 404: ${rawTxt || 'Not Found'} — Firebase Realtime Database URL을 다시 확인하세요.`
+        };
       }
       return { short: `서버 오류(HTTP ${st})`, detail: `HTTP ${st}: ${rawTxt || 'Server Error'}` };
     }
@@ -1122,7 +1135,7 @@
 
     function serializeProfileForCloud(profile) {
       return {
-        id: profile.id,
+        id: sanitizeFirebaseKey(profile.id),
         name: profile.name,
         team: profile.team,
         pinHash: profile.pin ? hashPin(profile.pin) : (profile.pinHash || ''),
@@ -1134,8 +1147,9 @@
     // 로컬 colleagues 목록에서 내 프로필/유령('내 근무표') 항목 제거
     function sanitizeLocalColleagues() {
       let removed = false;
+      const myKey = sanitizeFirebaseKey(myProfile.id);
       for (const [id, prof] of Object.entries(colleagues)) {
-        if (id === myProfile.id || isPlaceholderProfile(prof)) {
+        if (id === myProfile.id || id === myKey || isPlaceholderProfile(prof)) {
           delete colleagues[id];
           removed = true;
         }
@@ -1153,16 +1167,14 @@
       if (!data || typeof data !== 'object') return { colleagueCount: 0, changed: false };
       let colleagueCount = 0;
       let changed = false;
+      const myKey = sanitizeFirebaseKey(myProfile.id);
 
-      // 내 ID와 동일하거나 유령 항목이 로컬에 남아있다면 정리
-      if (colleagues[myProfile.id]) {
-        delete colleagues[myProfile.id];
-        changed = true;
-      }
+      if (colleagues[myProfile.id]) { delete colleagues[myProfile.id]; changed = true; }
+      if (colleagues[myKey]) { delete colleagues[myKey]; changed = true; }
 
       for (const [id, prof] of Object.entries(data)) {
         if (!prof || typeof prof !== 'object') continue;
-        if (id === myProfile.id) continue;
+        if (id === myProfile.id || id === myKey) continue;
         if (isPlaceholderProfile(prof)) {
           if (colleagues[id]) {
             delete colleagues[id];
@@ -1201,21 +1213,22 @@
       return { colleagueCount, changed };
     }
 
-    // 대근 연속 클릭 시 1.5초 디바운스로 1회만 클라우드 업로드
+    // 대근 연속 클릭 시 0.8초 디바운스로 깔끔하게 업로드
     function scheduleCloudSync(profile) {
       if (profile.id === myProfile.id && !hasConfiguredMyProfileName()) return;
-      if (!getCloudUrl()) return;
+      if (!getFirebaseBaseUrl()) return;
       if (!navigator.onLine) {
         if (profile.id === myProfile.id) setPendingCloudSync(true);
         return;
       }
       if (cloudSyncDebounceTimer) clearTimeout(cloudSyncDebounceTimer);
       cloudSyncDebounceTimer = setTimeout(() => {
-        syncProfileToCloud(profile, false, null);
-      }, 1500);
+        syncProfileToCloud(profile, false);
+      }, 800);
     }
 
     function saveMyProfileLocal(shouldSyncCloud = true) {
+      myProfile.id = sanitizeFirebaseKey(myProfile.id);
       myProfile.updatedAt = Date.now();
       safeStorage.setItem(STORAGE_KEY_MY_PROFILE, JSON.stringify(myProfile));
       safeStorage.setItem(STORAGE_KEY_TEAM, myProfile.team);
@@ -1225,15 +1238,14 @@
       }
     }
 
-    // 안전한 업로드: PUT 대신 GET(최신 클라우드 병합) -> POST(전체 갱신) 사용
-    // (GetPantry 브라우저 CORS에서 PUT preflight가 차단되는 문제를 완전히 해결하고, 유령 '내 근무표'도 함께 정리)
-    async function syncProfileToCloud(profile, showFeedback = false, preloadedCloudData = null) {
-      const url = getCloudUrl();
-      if (!url) {
+    // 개별 프로필 노드만 PUT으로 안전 업로드 (다른 동료 노드 건드리지 않음 + 삭제된 대근 완전 반영)
+    async function syncProfileToCloud(profile, showFeedback = false) {
+      const nodeUrl = getProfileNodeUrl(profile.id);
+      if (!nodeUrl) {
         if (showFeedback) {
-          showToast('⚠️ 클라우드 ID(Pantry UUID)가 설정되지 않아 기기에만 저장되었습니다.');
+          showToast('⚠️ Firebase 주소가 설정되지 않아 기기에만 저장되었습니다.');
         }
-        return { ok: false, reason: 'ID 미설정' };
+        return { ok: false, reason: '주소 미설정' };
       }
       if (profile.id === myProfile.id && !hasConfiguredMyProfileName()) {
         if (showFeedback) {
@@ -1250,59 +1262,14 @@
       }
 
       try {
-        let mergedBasket = {};
-
-        if (preloadedCloudData && typeof preloadedCloudData === 'object') {
-          mergedBasket = { ...preloadedCloudData };
-        } else {
-          // 1단계: 최신 클라우드 데이터를 GET으로 먼저 읽어 다른 동료 일정 보존
-          const getRes = await pantryRequest(url, { method: 'GET' });
-          if (getRes.ok) {
-            try {
-              const parsed = JSON.parse(getRes.text || '{}');
-              if (parsed && typeof parsed === 'object') {
-                mergedBasket = parsed;
-              }
-            } catch (e) {}
-          } else {
-            const lowerTxt = (getRes.text || '').toLowerCase();
-            const isMissingBasket = (getRes.status === 400 || getRes.status === 404) &&
-              (lowerTxt.includes('basket') || lowerTxt.includes('profiles'));
-            if (!isMissingBasket) {
-              const diag = diagnoseCloudError(getRes);
-              updateCloudStatusBadge('연결 오류', 'error');
-              setCloudDiag(`동기화 조회 실패 · ${diag.detail}`, 'error');
-              if (showFeedback) showToast(`⚠️ 클라우드 반영 실패: ${diag.short}`);
-              return { ok: false, reason: diag.short, detail: diag.detail };
-            }
-          }
-        }
-
-        // 클라우드 내 유령('내 근무표' + 빈 일정) 자동 제거
-        for (const [k, v] of Object.entries(mergedBasket)) {
-          if (isPlaceholderProfile(v)) {
-            delete mergedBasket[k];
-          }
-        }
-
-        // 내 최신 프로필 반영 (동일 이름+부서로 이전 기기에서 남은 중복 항목이 있고 pinHash가 같다면 정리)
         const serialized = serializeProfileForCloud(profile);
-        for (const [k, v] of Object.entries(mergedBasket)) {
-          if (k !== profile.id && v && v.name === serialized.name && parseInt(v.team, 10) === parseInt(serialized.team, 10) && (v.pinHash || '') === (serialized.pinHash || '')) {
-            delete mergedBasket[k];
-            if (colleagues[k]) delete colleagues[k];
-          }
-        }
-        mergedBasket[profile.id] = serialized;
-
-        // 2단계: POST로 병합된 전체 바스켓 안전 저장
-        const postRes = await pantryRequest(url, {
-          method: 'POST',
-          body: JSON.stringify(mergedBasket)
+        const putRes = await firebaseRequest(nodeUrl, {
+          method: 'PUT',
+          body: JSON.stringify(serialized)
         });
 
-        if (!postRes.ok) {
-          const diag = diagnoseCloudError(postRes);
+        if (!putRes.ok) {
+          const diag = diagnoseCloudError(putRes);
           updateCloudStatusBadge('연결 오류', 'error');
           setCloudDiag(`업로드 실패 · ${diag.detail}`, 'error');
           if (showFeedback) {
@@ -1312,14 +1279,12 @@
         }
 
         if (profile.id === myProfile.id) setPendingCloudSync(false);
-        const { colleagueCount } = applyCloudDataToLocal(mergedBasket);
-        lastAutoFetchAt = Date.now();
         updateCloudStatusBadge('동기화됨', 'ok');
-        setCloudDiag(`클라우드 반영 완료 (${profile.name} · 동료 ${colleagueCount}명)`, 'ok');
+        setCloudDiag(`Firebase 반영 완료 (${profile.name} · 대근/휴가 ${Object.keys(profile.overrides || {}).length}건)`, 'ok');
         if (showFeedback) {
-          showToast('☁️ 클라우드에 일정이 정상 반영되었습니다.');
+          showToast('🔥 Firebase 클라우드에 일정이 정상 반영되었습니다.');
         }
-        return { ok: true, colleagueCount };
+        return { ok: true };
       } catch (e) {
         const diag = diagnoseCloudError(e);
         updateCloudStatusBadge('연결 오류', 'error');
@@ -1331,12 +1296,12 @@
       }
     }
 
-    // 클라우드 동료 목록 불러오기 (+ 옵션에 따라 내 일정도 자동 병합 업로드)
+    // Firebase에서 전체 동료 목록 불러오기 (+ 필요 시 내 일정 업로드)
     async function fetchCloudProfiles(isManual = false, alsoUploadMine = false) {
-      const url = getCloudUrl();
-      if (!url) {
+      const colUrl = getProfilesCollectionUrl();
+      if (!colUrl) {
         if (isManual) {
-          showToast('⚠️ 클라우드 ID(Pantry UUID)를 먼저 입력·저장해주세요.');
+          showToast('⚠️ Firebase Realtime Database 주소를 먼저 입력·저장해주세요.');
         }
         return false;
       }
@@ -1359,32 +1324,20 @@
       }
 
       try {
-        const res = await pantryRequest(url, { method: 'GET' });
-
-        if (!res.ok) {
-          const lowerTxt = (res.text || '').toLowerCase();
-          const isMissingBasket = (res.status === 400 || res.status === 404) &&
-            (lowerTxt.includes('basket') || lowerTxt.includes('profiles'));
-
-          // 바스켓이 아직 없는 새 Pantry ID -> 이름이 설정돼 있다면 POST로 최초 생성
-          if (isMissingBasket && (isManual || alsoUploadMine)) {
-            if (hasConfiguredMyProfileName()) {
-              saveMyProfileLocal(false);
-              const initRes = await syncProfileToCloud(myProfile, false, {});
-              if (initRes.ok) {
-                if (isManual) showToast('☁️ 클라우드 저장소를 새로 만들고 내 일정을 올렸습니다!');
-                return true;
-              }
-              if (isManual) showToast(`⚠️ 클라우드 초기화 실패: ${initRes.reason}`);
-              return false;
-            } else {
-              updateCloudStatusBadge('연결됨', 'ok');
-              setCloudDiag('클라우드 연결 정상 (이름 저장 시 내 일정이 자동 업로드됩니다)', 'ok');
-              if (isManual) showToast('✅ 클라우드 연결 확인! 이름 입력 후 저장하면 반영됩니다.');
-              return true;
-            }
+        // 1. 내 일정 업로드가 필요한 경우 먼저 내 노드 PUT
+        const shouldUpload = (alsoUploadMine || hasPendingCloudSync()) && hasConfiguredMyProfileName();
+        if (shouldUpload) {
+          saveMyProfileLocal(false);
+          const upRes = await syncProfileToCloud(myProfile, false);
+          if (!upRes.ok) {
+            if (isManual) showToast(`⚠️ 클라우드 반영 실패: ${upRes.reason}`);
+            return false;
           }
+        }
 
+        // 2. 전체 profiles.json 조회 (최초 빈 DB인 경우 null 반환 -> 정상 처리)
+        const res = await firebaseRequest(colUrl, { method: 'GET' });
+        if (!res.ok) {
           const diag = diagnoseCloudError(res);
           updateCloudStatusBadge('연결 오류', 'error');
           setCloudDiag(`조회 실패 · ${diag.detail}`, 'error');
@@ -1396,39 +1349,32 @@
 
         let data = {};
         try {
-          data = JSON.parse(res.text || '{}') || {};
+          const parsed = JSON.parse(res.text || 'null');
+          data = (parsed && typeof parsed === 'object') ? parsed : {};
         } catch (parseErr) {
           setCloudDiag(`JSON 파싱 실패 · 응답: ${(res.text || '').slice(0, 80)}`, 'error');
           if (isManual) showToast('⚠️ 클라우드 데이터 형식이 올바르지 않습니다.');
           return false;
         }
 
-        const { colleagueCount } = applyCloudDataToLocal(data);
-        lastAutoFetchAt = Date.now();
-
-        // 내 일정 업로드가 요청되었거나, 오프라인 대기 변경사항이 있고 이름이 설정된 경우 병합 업로드
-        const shouldUpload = (alsoUploadMine || hasPendingCloudSync()) && hasConfiguredMyProfileName();
-        if (shouldUpload) {
-          saveMyProfileLocal(false);
-          const upRes = await syncProfileToCloud(myProfile, false, data);
-          if (!upRes.ok) {
-            if (isManual) showToast(`⚠️ 조회 성공, 업로드 실패: ${upRes.reason}`);
-            return false;
-          }
-          if (isManual) {
-            showToast(`✅ 클라우드 저장 및 동기화 완료! (동료 ${upRes.colleagueCount}명 반영)`);
-          }
-          return true;
+        const myKey = sanitizeFirebaseKey(myProfile.id);
+        // 이미 이름이 설정된 기존 사용자가 Firebase에 아직 등록되지 않은 경우 1회 자동 업로드
+        if (!shouldUpload && hasConfiguredMyProfileName() && !data[myKey]) {
+          await syncProfileToCloud(myProfile, false);
         }
 
+        const { colleagueCount } = applyCloudDataToLocal(data);
+        lastAutoFetchAt = Date.now();
         updateCloudStatusBadge('동기화됨', 'ok');
-        setCloudDiag(`정상 연결 · 동료 ${colleagueCount}명 최신 반영`, 'ok');
+        setCloudDiag(`Firebase 정상 연결 · 동료 ${colleagueCount}명 최신 반영`, 'ok');
 
         if (isManual) {
-          if (colleagueCount > 0) {
+          if (shouldUpload) {
+            showToast(`✅ Firebase 저장 및 동기화 완료! (동료 ${colleagueCount}명 반영)`);
+          } else if (colleagueCount > 0) {
             showToast(`✅ 클라우드 갱신 완료! (동료 ${colleagueCount}명 최신 반영)`);
           } else {
-            showToast('✅ 클라우드 연결 정상 (등록된 다른 동료 일정이 아직 없습니다).');
+            showToast('✅ Firebase 연결 정상 (등록된 다른 동료 일정이 아직 없습니다).');
           }
         }
         return true;
@@ -1522,7 +1468,7 @@
       document.getElementById('inputProfileTeam').value = myProfile.team || currentTeam;
       document.getElementById('inputProfilePin').value = myProfile.pin || '';
       document.getElementById('myProfileStatusText').innerText = myProfile.pin ? '관리자 PIN 등록됨' : '관리자 (수정 가능)';
-      document.getElementById('inputPantryId').value = cloudPantryId || '';
+      document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl || '';
       updateCloudStatusBadge();
       renderProfileListModal();
       document.getElementById('profileModal').classList.remove('hidden');
@@ -1591,12 +1537,12 @@
 
     function generateShareCode() {
       const payload = {
-        v: 2,
-        id: myProfile.id || ('u_' + Date.now().toString(36)),
+        v: 3,
+        id: sanitizeFirebaseKey(myProfile.id || ('u_' + Date.now().toString(36))),
         name: myProfile.name || '동료',
         team: myProfile.team || currentTeam,
         pinHash: hashPin(myProfile.pin),
-        pantryId: isValidPantryId(cloudPantryId) ? cloudPantryId.trim() : '',
+        firebaseUrl: getFirebaseBaseUrl() || '',
         overrides: myProfile.overrides || {},
         updatedAt: Date.now()
       };
@@ -1664,13 +1610,13 @@
 
         safeStorage.setItem(STORAGE_KEY_COLLEAGUES, JSON.stringify(colleagues));
 
-        // 공유 코드에 클라우드 Pantry ID가 포함되어 있고 내 기기에 미설정이면 자동 연결
+        // 공유 코드에 Firebase 주소가 포함되어 있고 내 기기에 미설정이면 자동 연결
         let cloudAutoLinked = false;
-        const extractedShareUuid = extractPantryUuid(data.pantryId || '');
-        if (extractedShareUuid && !isValidPantryId(cloudPantryId)) {
-          cloudPantryId = extractedShareUuid;
-          safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
-          document.getElementById('inputPantryId').value = cloudPantryId;
+        const sharedFbUrl = normalizeFirebaseUrl(data.firebaseUrl || '');
+        if (sharedFbUrl && !isValidFirebaseUrl(cloudFirebaseUrl)) {
+          cloudFirebaseUrl = sharedFbUrl;
+          safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
+          document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl;
           updateCloudStatusBadge();
           cloudAutoLinked = true;
           saveMyProfileLocal(false);
@@ -1779,13 +1725,15 @@
         }
       }
 
-      const savedPantry = safeStorage.getItem(STORAGE_KEY_PANTRY_ID);
-      const extractedSavedUuid = extractPantryUuid(savedPantry || '');
-      if (extractedSavedUuid) {
-        cloudPantryId = extractedSavedUuid;
+      const savedFb = safeStorage.getItem(STORAGE_KEY_FIREBASE_URL);
+      const normalizedSavedFb = normalizeFirebaseUrl(savedFb || '');
+      if (normalizedSavedFb) {
+        cloudFirebaseUrl = normalizedSavedFb;
+      } else if (isValidFirebaseUrl(DEFAULT_FIREBASE_URL)) {
+        cloudFirebaseUrl = normalizeFirebaseUrl(DEFAULT_FIREBASE_URL);
+        safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
       } else {
-        cloudPantryId = DEFAULT_PANTRY_ID;
-        safeStorage.setItem(STORAGE_KEY_PANTRY_ID, DEFAULT_PANTRY_ID);
+        cloudFirebaseUrl = '';
       }
 
       sanitizeLocalColleagues();
@@ -2893,11 +2841,11 @@
       });
       window.addEventListener('offline', updateOnlineStatusUI);
 
-      // 앱을 다시 화면으로 띄울 때 자동 동기화 (최소 60초 간격 제한으로 429 방지)
+      // 앱을 다시 화면으로 띄울 때 자동 동기화 (최소 30초 간격)
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible' && navigator.onLine) {
           const elapsed = Date.now() - lastAutoFetchAt;
-          if (elapsed >= 60000 || hasPendingCloudSync()) {
+          if (elapsed >= 30000 || hasPendingCloudSync()) {
             fetchCloudProfiles(false, hasPendingCloudSync());
           }
         }
@@ -2925,13 +2873,13 @@
         const teamVal = parseInt(document.getElementById('inputProfileTeam').value, 10) || 3;
         const pinVal = document.getElementById('inputProfilePin').value.trim();
 
-        // 입력칸에 UUID가 적혀 있는데 저장 버튼을 안 눌렀어도 함께 자동 저장
-        const rawPantryInput = (document.getElementById('inputPantryId').value || '').trim();
-        const extractedFromInput = extractPantryUuid(rawPantryInput);
-        if (extractedFromInput && extractedFromInput !== cloudPantryId) {
-          cloudPantryId = extractedFromInput;
-          safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
-          document.getElementById('inputPantryId').value = cloudPantryId;
+        // 입력칸에 Firebase 주소가 적혀 있는데 저장 버튼을 안 눌렀어도 함께 자동 저장
+        const rawFbInput = (document.getElementById('inputFirebaseUrl').value || '').trim();
+        const normalizedInput = normalizeFirebaseUrl(rawFbInput);
+        if (normalizedInput && normalizedInput !== cloudFirebaseUrl) {
+          cloudFirebaseUrl = normalizedInput;
+          safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
+          document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl;
           updateCloudStatusBadge();
         }
 
@@ -2944,14 +2892,14 @@
         switchActiveProfile('__my__');
         renderTeamButtons();
 
-        if (isValidPantryId(cloudPantryId)) {
+        if (isValidFirebaseUrl(cloudFirebaseUrl)) {
           btn.disabled = true;
-          btn.innerText = '☁️ 클라우드 반영 중...';
-          const res = await syncProfileToCloud(myProfile, false, null);
+          btn.innerText = '🔥 Firebase 반영 중...';
+          const res = await syncProfileToCloud(myProfile, false);
           btn.disabled = false;
           btn.innerText = '내 프로필 저장 & 클라우드 반영';
           if (res.ok) {
-            showToast(`✅ '${myProfile.name}' 저장 및 클라우드 반영 완료!`);
+            showToast(`✅ '${myProfile.name}' 저장 및 Firebase 반영 완료!`);
             closeProfileModal();
           } else {
             showToast(`⚠️ 기기 저장 완료 / 클라우드 실패: ${res.reason}`);
@@ -2962,31 +2910,39 @@
         }
       });
 
-      // 클라우드 Pantry UUID 저장 버튼 (GET 1회 우선 -> 필요 시 안전 간격 업로드)
-      document.getElementById('btnSavePantryId').addEventListener('click', async () => {
-        const btn = document.getElementById('btnSavePantryId');
-        const rawInput = (document.getElementById('inputPantryId').value || '').trim();
+      // Firebase Realtime Database 주소 저장 버튼
+      document.getElementById('btnSaveFirebaseUrl').addEventListener('click', async () => {
+        const btn = document.getElementById('btnSaveFirebaseUrl');
+        const rawInput = (document.getElementById('inputFirebaseUrl').value || '').trim();
         if (!rawInput) {
-          cloudPantryId = DEFAULT_PANTRY_ID;
-          document.getElementById('inputPantryId').value = cloudPantryId;
-          safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
-          updateCloudStatusBadge();
-          setCloudDiag('기본 팀 클라우드 ID로 복원되었습니다.', 'info');
-          showToast('기본 클라우드 ID로 복원되었습니다.');
+          if (isValidFirebaseUrl(DEFAULT_FIREBASE_URL)) {
+            cloudFirebaseUrl = normalizeFirebaseUrl(DEFAULT_FIREBASE_URL);
+            document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl;
+            safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
+            updateCloudStatusBadge();
+            setCloudDiag('기본 팀 Firebase 주소로 복원되었습니다.', 'info');
+            showToast('기본 Firebase 주소로 복원되었습니다.');
+          } else {
+            cloudFirebaseUrl = '';
+            safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, '');
+            updateCloudStatusBadge();
+            setCloudDiag('');
+            showToast('Firebase 클라우드 연동이 해제되었습니다.');
+          }
           return;
         }
-        const extractedUuid = extractPantryUuid(rawInput);
-        if (!extractedUuid) {
-          showToast('⚠️ 유효한 UUID 형식(xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)을 찾을 수 없습니다.');
-          setCloudDiag('입력값에서 표준 UUID 형식을 찾지 못했습니다.', 'error');
+        const normalizedUrl = normalizeFirebaseUrl(rawInput);
+        if (!normalizedUrl) {
+          showToast('⚠️ 올바른 Firebase Realtime Database 주소(.firebaseio.com 또는 .firebasedatabase.app)를 입력해주세요.');
+          setCloudDiag('유효한 Firebase Realtime Database URL 형식이 아닙니다.', 'error');
           return;
         }
-        cloudPantryId = extractedUuid;
-        document.getElementById('inputPantryId').value = cloudPantryId;
-        safeStorage.setItem(STORAGE_KEY_PANTRY_ID, cloudPantryId);
+        cloudFirebaseUrl = normalizedUrl;
+        document.getElementById('inputFirebaseUrl').value = cloudFirebaseUrl;
+        safeStorage.setItem(STORAGE_KEY_FIREBASE_URL, cloudFirebaseUrl);
         saveMyProfileLocal(false);
         updateCloudStatusBadge('연결 중...', 'info');
-        setCloudDiag('클라우드 서버(getpantry.cloud) 동기화 중...', 'info');
+        setCloudDiag(`Firebase 연결 확인 중 (${cloudFirebaseUrl})...`, 'info');
 
         btn.disabled = true;
         btn.innerText = '연결중';

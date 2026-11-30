@@ -1,5 +1,5 @@
 // 오프라인 완전 지원 서비스워커 (Tailwind CDN Opaque 캐싱 + 약신호 타임아웃 + API 제외)
-const CACHE_NAME = 'khnp-v6';
+const CACHE_NAME = 'khnp-v8';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -60,8 +60,12 @@ self.addEventListener('fetch', function(e) {
 
   const url = new URL(e.request.url);
 
-  // 1. 클라우드 동기화 API(GetPantry)는 캐싱하지 않고 항상 실시간 네트워크로 요청
-  if (url.hostname.includes('getpantry.cloud')) {
+  // 1. 클라우드 동기화 API(Firebase Realtime Database)는 캐싱하지 않고 항상 실시간 네트워크로 요청
+  if (
+    url.hostname.includes('firebaseio.com') ||
+    url.hostname.includes('firebasedatabase.app') ||
+    url.hostname.includes('getpantry.cloud')
+  ) {
     return;
   }
 
